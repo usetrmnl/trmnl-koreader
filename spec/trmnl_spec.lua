@@ -20,9 +20,11 @@ describe("TRMNL display plugin", function()
 
     -- Drives the real _performFetch with a canned API response and returns the
     -- message the user would have been shown.
-    local function message_for(response, image_path, download_error)
+    local function message_for(response, image_path, download_error, file_api_key)
         local seen
         local instance = setmetatable({
+            settings              = { api_key = "typed-key" },
+            loadApiKeyFromFile    = function() return file_api_key end,
             fetchScreenMetadata   = function() return response end,
             handleFetchError      = function(_, msg) seen = msg end,
             updateRefreshInterval = function() end,
@@ -35,8 +37,38 @@ describe("TRMNL display plugin", function()
     end
 
     it("surfaces the server's error text", function()
-        assert.is_equal("Device not found",
+        assert.is_equal("Screen not ready",
+            message_for({ status = 500, error = "Screen not ready" }))
+    end)
+
+    it("points an unknown key at the settings where it was typed", function()
+        assert.is_equal("Device not found: check the API key in TRMNL settings",
             message_for({ status = 500, error = "Device not found" }))
+    end)
+
+    it("points an unknown key at apikey.txt when the key came from that file", function()
+        assert.is_equal("Device not found: check the API key in apikey.txt",
+            message_for({ status = 500, error = "Device not found" }, nil, nil, "typed-key"))
+    end)
+
+    describe("apikey.txt", function()
+        local function key_from_file(content)
+            local dir = os.tmpname() .. "-trmnl/"
+            os.execute("mkdir -p " .. dir)
+            local file = io.open(dir .. "apikey.txt", "w")
+            file:write(content)
+            file:close()
+            local instance = setmetatable({ getPluginDir = function() return dir end }, { __index = TrmnlDisplay })
+            return instance:loadApiKeyFromFile()
+        end
+
+        it("loads the key with surrounding whitespace removed", function()
+            assert.is_equal("abc123", key_from_file("  abc123\n"))
+        end)
+
+        it("ignores the placeholder the download ships with", function()
+            assert.is_nil(key_from_file("apikey.txt\n"))
+        end)
     end)
 
     it("falls back to the status when the body carries no error text", function()

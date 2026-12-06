@@ -202,7 +202,8 @@ function TrmnlDisplay:loadApiKeyFromFile()
     end
 
     local api_key = content:match("^%s*(.-)%s*$")
-    if api_key and api_key ~= "" then
+    -- The download ships the file holding its own name as a placeholder.
+    if api_key and api_key ~= "" and api_key ~= self.CONSTANTS.FILES.API_KEY then
         logger.info("TRMNL: API key loaded from file")
         return api_key
     end
@@ -827,6 +828,10 @@ function TrmnlDisplay:_performFetch()
             (response.status and "status " .. tostring(response.status)))
         if detail then
             logger.err("TRMNL: API returned no image_url:", detail)
+        end
+        if detail == "Device not found" then
+            local key_source = self.settings.api_key == self:loadApiKeyFromFile() and "apikey.txt" or "TRMNL settings"
+            detail = detail .. ": check the API key in " .. key_source
         end
         self:handleFetchError(reason or detail or "Failed to fetch screen metadata")
         NetworkMgr:afterWifiAction()

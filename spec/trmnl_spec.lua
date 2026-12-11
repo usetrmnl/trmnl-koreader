@@ -630,6 +630,13 @@ describe("TRMNL display plugin", function()
                 assert.is_equal(3480, i:alarmDelay(1000))
             end)
 
+            it("waits at least a minute when the Kindle hibernates within two minutes", function()
+                Device.canDeepSleep, Device.hibernationDelay = true, 100
+                local i = instance({ sleep_between_refreshes = true }, true)
+                i.next_refresh_epoch = 1000 + 3600
+                assert.is_equal(60, i:alarmDelay(1000))
+            end)
+
             it("keeps the backup refresh booked while asleep", function()
                 local i = instance({ sleep_between_refreshes = true }, true)
                 i.next_refresh_epoch = 1900
@@ -1050,15 +1057,15 @@ describe("TRMNL display plugin", function()
                 assert.is_not_nil(sleep)
             end)
 
-            it("keeps the user's grace period when a fetch fails after a user wake", function()
+            it("sleeps after the grace period when a fetch fails after a user wake", function()
                 local i = instance({ sleep_between_refreshes = true }, true)
                 i.wake_kind = "user"
                 i.retry_manager = { count = 1, getDelay = function() return 120 end }
                 stub(i, "showError")
+                stub(i, "requestSleep")
                 i:handleFetchError("Failed to fetch screen metadata")
-                local sleep = queued(i.sleep_task)
                 clear_queue(i)
-                assert.is_nil(sleep)
+                assert.stub(i.requestSleep).was_called_with(i, 120)
             end)
 
             it("shows no error popup when an alarm wake fails, so none stays on the screen", function()

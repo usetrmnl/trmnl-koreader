@@ -49,7 +49,7 @@ This is the difference between a few days and a few weeks of runtime.
 
 ## Sleep Between Refreshes (Kindle)
 
-On a Kindle without ads, the dashboard can sleep between refreshes instead of staying awake. A wake alarm brings it back for each fetch, so the battery lasts weeks instead of days. It needs KOReader 2022.07 or newer, and the option is greyed out on devices without a wake alarm.
+On a Kindle without ads, the dashboard can sleep between refreshes instead of staying awake. A wake alarm brings it back for each fetch, so the battery lasts weeks instead of days. It needs KOReader 2023.10 or newer, and the option is greyed out on devices without a wake alarm. If the Kindle ever misses its wake alarm, it stays asleep until you press the power button.
 
 It is opt-in because Kindle power handling differs by model. If your Kindle stops updating with it on, turn it off and use Keep alive instead.
 

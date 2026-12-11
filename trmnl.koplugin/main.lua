@@ -768,6 +768,11 @@ function TrmnlDisplay:handleFetchError(error_message)
     else
         self:showError(_(error_message))
     end
+    -- A failed fetch after a power-button wake still sleeps once the grace period ends, so Wi-Fi down does not drain it.
+    if self:sleepModeActive() then
+        UIManager:unschedule(self.watchdog_task)
+        self:sleepAgain(self.CONSTANTS.SLEEP.GRACE_SECONDS)
+    end
 end
 
 --[[--
@@ -1050,6 +1055,7 @@ function TrmnlDisplay:sleepModeAvailable()
         and Device.wakeup_mgr ~= nil
         and Device.powerd ~= nil
         and Device.powerd.toggleSuspend ~= nil
+        and NetworkMgr.unscheduleConnectivityCheck ~= nil -- KOReader v2023.10+
 end
 
 --[[--
@@ -1091,7 +1097,7 @@ function TrmnlDisplay:alarmDelay(now)
     if Device.canDeepSleep and Device.hibernationDelay then
         delay = math.min(delay, Device.hibernationDelay - sleep.HIBERNATION_MARGIN)
     end
-    return delay
+    return math.max(sleep.MIN_ALARM, delay)
 end
 
 function TrmnlDisplay:armWakeAlarm()

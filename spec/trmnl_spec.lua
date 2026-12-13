@@ -607,6 +607,13 @@ describe("TRMNL display plugin", function()
                 assert.are.same({ "unload screensaver" }, calls)
             end)
 
+            it("is unloaded again when the Kindle loaded it back", function()
+                local i = instance({ sleep_between_refreshes = true }, true)
+                i:hideNativeSleepScreen()
+                i:hideNativeSleepScreen()
+                assert.are.same({ "unload screensaver", "unload screensaver" }, calls)
+            end)
+
             it("is left alone when the framework already unloaded it", function()
                 loaded_modules = "langpicker usb"
                 instance({ sleep_between_refreshes = true }, true):hideNativeSleepScreen()

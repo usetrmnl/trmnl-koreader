@@ -1192,7 +1192,7 @@ picture over the dashboard on every sleep, whatever KOReader's sleep screen says
 KOReader unloads it only when it stops the framework itself.
 ]]
 function TrmnlDisplay:hideNativeSleepScreen()
-    if self.native_sleep_screen_hidden then return end
+    -- NOTE: checked before every sleep: unplugging the charger loads it again.
     local blanket = self:openKindleBlanket()
     if not blanket then return end
     local loaded = blanket:get_string_property("com.lab126.blanket", "load") or ""

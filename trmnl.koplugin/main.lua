@@ -695,7 +695,6 @@ function TrmnlDisplay:createSleepTasks()
             return
         end
         logger.info("TRMNL: Asking KOReader to put the device to sleep")
-        self:hideNativeSleepScreen()
         UIManager:suspend()
     end
     self.watchdog_task = function()
@@ -739,6 +738,8 @@ function TrmnlDisplay:scheduleNextRefresh()
     self.next_refresh_epoch = os.time() + interval
 
     if self:sleepModeActive() then
+        -- NOTE: unloading in the same tick as the suspend woke the Kindle straight back up.
+        self:hideNativeSleepScreen()
         UIManager:unschedule(self.watchdog_task)
         if self.wake_kind == "alarm" then
             self:sleepAgain(self.CONSTANTS.SLEEP.AFTER_DRAW_DELAY)

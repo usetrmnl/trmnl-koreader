@@ -599,6 +599,14 @@ describe("TRMNL display plugin", function()
                 assert.are.same({ "unload screensaver" }, calls)
             end)
 
+            it("is unloaded when the next refresh is booked, not in the same tick as the sleep", function()
+                local i = instance({ sleep_between_refreshes = true }, true)
+                stub(i, "requestSleep")
+                i:scheduleNextRefresh()
+                UIManager:unschedule(i.refresh_task)
+                assert.are.same({ "unload screensaver" }, calls)
+            end)
+
             it("is left alone when the framework already unloaded it", function()
                 loaded_modules = "langpicker usb"
                 instance({ sleep_between_refreshes = true }, true):hideNativeSleepScreen()

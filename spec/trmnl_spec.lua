@@ -20,9 +20,11 @@ describe("TRMNL display plugin", function()
 
     -- Drives the real _performFetch with a canned API response and returns the
     -- message the user would have been shown.
-    local function message_for(response, image_path, download_error)
+    local function message_for(response, image_path, download_error, file_api_key)
         local seen
         local instance = setmetatable({
+            settings              = { api_key = "typed-key" },
+            loadApiKeyFromFile    = function() return file_api_key end,
             fetchScreenMetadata   = function() return response end,
             handleFetchError      = function(_, msg) seen = msg end,
             updateRefreshInterval = function() end,
@@ -35,8 +37,38 @@ describe("TRMNL display plugin", function()
     end
 
     it("surfaces the server's error text", function()
-        assert.is_equal("Device not found",
+        assert.is_equal("Screen not ready",
+            message_for({ status = 500, error = "Screen not ready" }))
+    end)
+
+    it("points an unknown key at the settings where it was typed", function()
+        assert.is_equal("Device not found: check the API key in TRMNL settings",
             message_for({ status = 500, error = "Device not found" }))
+    end)
+
+    it("points an unknown key at apikey.txt when the key came from that file", function()
+        assert.is_equal("Device not found: check the API key in apikey.txt",
+            message_for({ status = 500, error = "Device not found" }, nil, nil, "typed-key"))
+    end)
+
+    describe("apikey.txt", function()
+        local function key_from_file(content)
+            local dir = os.tmpname() .. "-trmnl/"
+            os.execute("mkdir -p " .. dir)
+            local file = io.open(dir .. "apikey.txt", "w")
+            file:write(content)
+            file:close()
+            local instance = setmetatable({ getPluginDir = function() return dir end }, { __index = TrmnlDisplay })
+            return instance:loadApiKeyFromFile()
+        end
+
+        it("loads the key with surrounding whitespace removed", function()
+            assert.is_equal("abc123", key_from_file("  abc123\n"))
+        end)
+
+        it("ignores the placeholder the download ships with", function()
+            assert.is_nil(key_from_file("apikey.txt\n"))
+        end)
     end)
 
     it("falls back to the status when the body carries no error text", function()
@@ -64,7 +96,7 @@ describe("TRMNL display plugin", function()
     -- Captures the headers of a real fetchScreenMetadata call by standing in for
     -- the HTTPS transport. The response never parses, which is fine - only the
     -- outgoing request is under test.
-    local function headers_for(settings, detected_mac, rssi)
+    local function headers_for(settings, detected_mac, rssi, special_function)
         local captured
         local real_https = package.loaded["ssl.https"]
         package.loaded["ssl.https"] = {
@@ -80,10 +112,18 @@ describe("TRMNL display plugin", function()
             showError     = function() end,
         }, { __index = TrmnlDisplay })
 
-        instance:fetchScreenMetadata()
+        instance:fetchScreenMetadata(special_function)
         package.loaded["ssl.https"] = real_https
         return captured.headers
     end
+
+    it("leaves out Special-Function on a plain refresh", function()
+        assert.is_nil(headers_for({}, nil)["Special-Function"])
+    end)
+
+    it("sends the requested playlist move as Special-Function", function()
+        assert.is_equal("screen_backward", headers_for({}, nil, nil, "screen_backward")["Special-Function"])
+    end)
 
     it("sends the detected MAC under the ID header by default", function()
         assert.is_equal("AA:BB:CC:DD:EE:FF", headers_for({}, "AA:BB:CC:DD:EE:FF")["ID"])
@@ -362,6 +402,69 @@ describe("TRMNL display plugin", function()
             local instance = dashboard(nil)
             press(instance, "Back")
             assert.is_nil(instance.image_widget)
+        end)
+
+        describe("with tap navigation", function()
+            local function navigating()
+                local instance = setmetatable({
+                    settings = { tap_navigation = true },
+                    fetches = 0,
+                    moves = {},
+                    onTrmnlFetch = function(self) self.fetches = self.fetches + 1 end,
+                    onTrmnlNavigate = function(self, special_function)
+                        table.insert(self.moves, special_function)
+                    end,
+                }, { __index = TrmnlDisplay })
+                instance:displayImage("dashboard.png")
+                return instance
+            end
+
+            local function tap_at(instance, x)
+                instance.image_widget:onGesture({ ges = "tap", pos = Geom:new{ x = x, y = 10 } })
+            end
+
+            it("asks for the previous screen on a left tap", function()
+                local instance = navigating()
+                tap_at(instance, 10)
+                assert.are.same({ "screen_backward" }, instance.moves)
+                assert.is_not_nil(instance.image_widget)
+            end)
+
+            it("asks for the next screen on a right tap", function()
+                local instance = navigating()
+                tap_at(instance, Device.screen:getWidth() - 10)
+                assert.are.same({ "screen_forward" }, instance.moves)
+                assert.is_not_nil(instance.image_widget)
+            end)
+
+            it("closes on hold", function()
+                local instance = navigating()
+                send(instance, "hold")
+                assert.is_nil(instance.image_widget)
+            end)
+
+            it("maps the page keys to next and previous", function()
+                local instance = navigating()
+                press(instance, "RPgFwd")
+                press(instance, "RPgBack")
+                assert.are.same({ "screen_forward", "screen_backward" }, instance.moves)
+                assert.is_equal(0, instance.fetches)
+            end)
+
+            it("is switched on from the menu", function()
+                local instance = setmetatable({ settings = {}, saveSettings = function() end },
+                    { __index = TrmnlDisplay })
+                local menu = {}
+                instance:addToMainMenu(menu)
+                for _, item in ipairs(menu.trmnl.sub_item_table) do
+                    if item.text == "Dashboard gestures" then
+                        for _, sub in ipairs(item.sub_item_table) do
+                            if sub.text == "Tap left or right to change screen" then sub.callback() end
+                        end
+                    end
+                end
+                assert.is_true(instance.settings.tap_navigation)
+            end)
         end)
 
         it("goes back to tap closing when chosen from the menu", function()

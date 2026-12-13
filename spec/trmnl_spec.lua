@@ -573,6 +573,57 @@ describe("TRMNL display plugin", function()
             end
         end
 
+        describe("the Kindle's own sleep picture", function()
+            local calls, loaded_modules, real_lipc
+
+            before_each(function()
+                calls, loaded_modules = {}, "screensaver langpicker usb"
+                real_lipc = package.loaded["liblipclua"]
+                package.loaded["liblipclua"] = {
+                    init = function()
+                        return {
+                            get_string_property = function() return loaded_modules end,
+                            set_string_property = function(_, _, action, module) table.insert(calls, action .. " " .. module) end,
+                            close = function() end,
+                        }
+                    end,
+                }
+            end)
+
+            after_each(function()
+                package.loaded["liblipclua"] = real_lipc
+            end)
+
+            it("is unloaded before the dashboard sleeps", function()
+                instance({ sleep_between_refreshes = true }, true):hideNativeSleepScreen()
+                assert.are.same({ "unload screensaver" }, calls)
+            end)
+
+            it("is left alone when the framework already unloaded it", function()
+                loaded_modules = "langpicker usb"
+                instance({ sleep_between_refreshes = true }, true):hideNativeSleepScreen()
+                assert.are.same({}, calls)
+            end)
+
+            it("is not mistaken for the ad screensaver", function()
+                loaded_modules = "ad_screensaver langpicker usb"
+                instance({ sleep_between_refreshes = true }, true):hideNativeSleepScreen()
+                assert.are.same({}, calls)
+            end)
+
+            it("is loaded again when the sleep cycle stops", function()
+                local i = instance({ sleep_between_refreshes = true }, true)
+                i:hideNativeSleepScreen()
+                i:cancelSleepCycle()
+                assert.are.same({ "unload screensaver", "load screensaver" }, calls)
+            end)
+
+            it("is not loaded when this plugin never unloaded it", function()
+                instance({ sleep_between_refreshes = true }, true):cancelSleepCycle()
+                assert.are.same({}, calls)
+            end)
+        end)
+
         describe("arming the wake alarm", function()
             after_each(function()
                 Device.canDeepSleep, Device.hibernationDelay = nil, nil

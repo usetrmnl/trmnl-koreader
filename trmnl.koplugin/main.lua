@@ -695,6 +695,7 @@ function TrmnlDisplay:createSleepTasks()
             return
         end
         logger.info("TRMNL: Asking KOReader to put the device to sleep")
+        self:hideNativeSleepScreen()
         UIManager:suspend()
     end
     self.watchdog_task = function()
@@ -1179,6 +1180,44 @@ function TrmnlDisplay:cancelSleepCycle()
     UIManager:unschedule(self.sleep_task)
     UIManager:unschedule(self.watchdog_task)
     self.alarm_wake_pending = false
+    self:restoreNativeSleepScreen()
+end
+
+--[[--
+Unload the Kindle's own sleep picture while the dashboard sleeps.
+
+Started from KUAL with the Kindle framework running, the framework draws its
+picture over the dashboard on every sleep, whatever KOReader's sleep screen says.
+KOReader unloads it only when it stops the framework itself.
+]]
+function TrmnlDisplay:hideNativeSleepScreen()
+    if self.native_sleep_screen_hidden then return end
+    local blanket = self:openKindleBlanket()
+    if not blanket then return end
+    local loaded = blanket:get_string_property("com.lab126.blanket", "load") or ""
+    if (" " .. loaded .. " "):find(" screensaver ", 1, true) then
+        logger.info("TRMNL: Unloading the Kindle sleep picture so the dashboard stays visible")
+        blanket:set_string_property("com.lab126.blanket", "unload", "screensaver")
+        self.native_sleep_screen_hidden = true
+    end
+    blanket:close()
+end
+
+--[[--
+Load the Kindle's own sleep picture again, only if hideNativeSleepScreen unloaded it.
+]]
+function TrmnlDisplay:restoreNativeSleepScreen()
+    if not self.native_sleep_screen_hidden then return end
+    local blanket = self:openKindleBlanket()
+    if not blanket then return end
+    blanket:set_string_property("com.lab126.blanket", "load", "screensaver")
+    blanket:close()
+    self.native_sleep_screen_hidden = false
+end
+
+function TrmnlDisplay:openKindleBlanket()
+    local ok, lipc = pcall(require, "liblipclua")
+    return ok and lipc.init("com.github.koreader.trmnl") or nil
 end
 
 --============================================================================--

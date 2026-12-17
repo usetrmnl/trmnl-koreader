@@ -1369,6 +1369,104 @@ describe("TRMNL display plugin", function()
             end)
         end)
 
+        describe("wake alarm rescue", function()
+            local function at(seconds)
+                os.time:revert()
+                stub(os, "time", seconds)
+            end
+
+            it("sets the alarm again when its time passes before the device sleeps", function()
+                local i = instance({ sleep_between_refreshes = true }, true)
+                i.next_refresh_epoch = 1300
+                i:armWakeAlarm()
+                at(1305)
+                i:rescueWakeAlarm()
+                assert.spy(Device.wakeup_mgr.addTask).was_called(2)
+                assert.spy(Device.wakeup_mgr.addTask).was_called_with(Device.wakeup_mgr, 60, i.wake_alarm_task)
+                assert.is_equal(1365, i.wake_alarm_epoch)
+            end)
+
+            it("sets the alarm again when it is about to pass", function()
+                local i = instance({ sleep_between_refreshes = true }, true)
+                i.next_refresh_epoch = 1300
+                i:armWakeAlarm()
+                at(1295)
+                i:rescueWakeAlarm()
+                assert.spy(Device.wakeup_mgr.addTask).was_called(2)
+            end)
+
+            it("leaves an alarm that is still ahead alone", function()
+                local i = instance({ sleep_between_refreshes = true }, true)
+                i.next_refresh_epoch = 1300
+                i:armWakeAlarm()
+                at(1200)
+                i:rescueWakeAlarm()
+                assert.spy(Device.wakeup_mgr.addTask).was_called(1)
+            end)
+
+            it("does nothing after the alarm ran", function()
+                local i = instance({ sleep_between_refreshes = true }, true)
+                i.next_refresh_epoch = 1300
+                i:armWakeAlarm()
+                at(1300)
+                stub(Device.powerd, "toggleSuspend")
+                i:onWakeAlarm()
+                Device.powerd.toggleSuspend:revert()
+                at(1400)
+                i:rescueWakeAlarm()
+                assert.spy(Device.wakeup_mgr.addTask).was_called(1)
+            end)
+
+            it("does nothing with the dashboard stopped", function()
+                local i = instance({ sleep_between_refreshes = true }, false)
+                i.wake_alarm_epoch = 1000
+                i:rescueWakeAlarm()
+                assert.spy(Device.wakeup_mgr.addTask).was_not_called()
+            end)
+
+            it("runs before each step of the sleep countdown and is removed on close", function()
+                local real_ready = Device.powerd.readyToSuspend
+                local seen = {}
+                local original = function(pd, delay)
+                    table.insert(seen, { pd == Device.powerd, delay })
+                end
+                Device.powerd.readyToSuspend = original
+                local i = instance({ sleep_between_refreshes = true }, true)
+                stub(i, "rescueWakeAlarm")
+                i:hookReadyToSuspend()
+                Device.powerd:readyToSuspend(7)
+                local rescued = #i.rescueWakeAlarm.calls
+                i:unhookReadyToSuspend()
+                local restored = Device.powerd.readyToSuspend == original
+                Device.powerd.readyToSuspend = real_ready
+                assert.is_equal(1, rescued)
+                assert.same({ { true, 7 } }, seen)
+                assert.is_true(restored)
+            end)
+
+            it("hooks the countdown only once for two plugin instances", function()
+                local real_ready = Device.powerd.readyToSuspend
+                local original = spy.new(function() end)
+                Device.powerd.readyToSuspend = original
+                local first = instance({ sleep_between_refreshes = true }, true)
+                local second = instance({ sleep_between_refreshes = true }, true)
+                stub(first, "rescueWakeAlarm")
+                stub(second, "rescueWakeAlarm")
+                first:hookReadyToSuspend()
+                second:hookReadyToSuspend()
+                Device.powerd:readyToSuspend(7)
+                local calls = { #first.rescueWakeAlarm.calls, #second.rescueWakeAlarm.calls, #original.calls }
+                first:unhookReadyToSuspend()
+                local kept = Device.powerd.readyToSuspend ~= original
+                second:unhookReadyToSuspend()
+                local restored = Device.powerd.readyToSuspend == original
+                Device.powerd.readyToSuspend = real_ready
+                assert.same({ 0, 1, 1 }, calls)
+                assert.is_true(kept)
+                assert.is_true(restored)
+            end)
+        end)
+
         describe("cleanup", function()
             it("removes the wake alarm when the dashboard stops", function()
                 local i = instance({ sleep_between_refreshes = true }, true)

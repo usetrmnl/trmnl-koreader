@@ -99,6 +99,7 @@ TrmnlDisplay.CONSTANTS = {
         WIFI_GUARD_SECONDS = 2,   -- how often to check that the Wi-Fi restore after a wake still runs
         WIFI_RESTORES = 3,        -- most Wi-Fi restores after one wake, the first one included
         HIBERNATION_MARGIN = 120, -- wake this long before the Kindle would hibernate
+        ALARM_RESCUE_MARGIN = 10, -- set the alarm again if it is this close while the Kindle gets ready to sleep
     },
 }
 
@@ -134,6 +135,9 @@ function TrmnlDisplay:init()
     end
 
     self:createSleepTasks()
+    if self:sleepModeAvailable() then
+        self:hookReadyToSuspend()
+    end
 
     Dispatcher:registerAction("trmnl_fetch_now", {category="none", event="TrmnlFetch", title=_("TRMNL: Fetch now"), general=true})
     Dispatcher:registerAction("trmnl_start_interactive", {category="none", event="TrmnlStartInteractive", title=_("TRMNL: Start dashboard"), general=true})
@@ -1085,6 +1089,9 @@ end
 -- after each screen. The alarm brings it back for the next fetch.
 --============================================================================--
 
+-- The plugin instance whose wake alarm hookReadyToSuspend protects.
+local ready_to_suspend_owner
+
 --[[--
 Whether this device has a wake alarm KOReader can set.
 ]]
@@ -1144,12 +1151,64 @@ function TrmnlDisplay:armWakeAlarm()
     local delay = self:alarmDelay(os.time())
     logger.info("TRMNL: Wake alarm set for", delay, "seconds from now")
     Device.wakeup_mgr:addTask(delay, self.wake_alarm_task)
+    self.wake_alarm_epoch = os.time() + delay
 end
 
 function TrmnlDisplay:disarmWakeAlarm()
     if Device.wakeup_mgr then
         Device.wakeup_mgr:removeTasks(nil, self.wake_alarm_task)
     end
+    self.wake_alarm_epoch = nil
+end
+
+--[[--
+Run rescueWakeAlarm before each step of the Kindle's sleep countdown.
+
+The Kindle sometimes wakes on its own shortly before the alarm. KOReader only
+counts a wake that comes after the alarm time, so it ignores this one, and the
+Kindle counts down for about 100 s before it sleeps again. At each step of that
+countdown KOReader sets the wake timer, and it drops an alarm whose time has
+passed. The Kindle then sleeps until someone presses the power button.
+
+The hook is shared, so the last plugin instance to start owns it.
+]]
+function TrmnlDisplay:hookReadyToSuspend()
+    local powerd = Device.powerd
+    if not powerd.trmnl_ready_to_suspend then
+        local original = powerd.readyToSuspend
+        powerd.trmnl_ready_to_suspend = original
+        powerd.readyToSuspend = function(pd, delay)
+            if ready_to_suspend_owner then
+                ready_to_suspend_owner:rescueWakeAlarm()
+            end
+            return original(pd, delay)
+        end
+    end
+    ready_to_suspend_owner = self
+end
+
+function TrmnlDisplay:unhookReadyToSuspend()
+    if ready_to_suspend_owner ~= self then return end
+    ready_to_suspend_owner = nil
+    local powerd = Device.powerd
+    if powerd and powerd.trmnl_ready_to_suspend then
+        powerd.readyToSuspend = powerd.trmnl_ready_to_suspend
+        powerd.trmnl_ready_to_suspend = nil
+    end
+end
+
+--[[--
+Set the wake alarm again if its time passes before the Kindle is asleep.
+]]
+function TrmnlDisplay:rescueWakeAlarm()
+    if not self.wake_alarm_epoch or not self:sleepModeActive() then
+        return
+    end
+    if self.wake_alarm_epoch - os.time() > self.CONSTANTS.SLEEP.ALARM_RESCUE_MARGIN then
+        return
+    end
+    logger.warn("TRMNL: Wake alarm time passed before the device slept, setting it again")
+    self:armWakeAlarm()
 end
 
 --[[--
@@ -1186,6 +1245,8 @@ The wake alarm fired. KOReader runs this about 15 s after the wake, while the
 device is still on the sleep screen.
 ]]
 function TrmnlDisplay:onWakeAlarm()
+    -- NOTE: WakeupMgr removed this alarm when it ran it.
+    self.wake_alarm_epoch = nil
     if not self:sleepModeActive() then
         return
     end
@@ -1195,7 +1256,9 @@ function TrmnlDisplay:onWakeAlarm()
         -- An early alarm that only kept the Kindle out of hibernation.
         -- NOTE: WakeupMgr removes the running task after this returns, so add, don't replace.
         logger.info("TRMNL: Early wake alarm, next refresh in", remaining, "seconds")
-        Device.wakeup_mgr:addTask(self:alarmDelay(os.time()), self.wake_alarm_task)
+        local delay = self:alarmDelay(os.time())
+        Device.wakeup_mgr:addTask(delay, self.wake_alarm_task)
+        self.wake_alarm_epoch = os.time() + delay
         return
     end
 
@@ -1417,6 +1480,7 @@ function TrmnlDisplay:onCloseWidget()
     if self:sleepModeAvailable() then
         self:cancelSleepCycle()
     end
+    self:unhookReadyToSuspend()
     if self.image_widget then
         UIManager:close(self.image_widget)
         self.image_widget = nil
